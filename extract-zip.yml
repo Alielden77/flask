@@ -1,0 +1,65 @@
+name: Extract uploaded ZIP files
+
+on:
+  push:
+    paths:
+      - "*.zip"
+      - "**/*.zip"
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract ZIP files safely
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          repo = Path.cwd().resolve()
+          zip_files = [p for p in repo.rglob("*.zip") if ".git" not in p.parts]
+
+          for archive in zip_files:
+              destination = archive.parent / archive.stem
+              destination.mkdir(parents=True, exist_ok=True)
+
+              with ZipFile(archive) as zf:
+                  for info in zf.infolist():
+                      target = (destination / info.filename).resolve()
+                      if target != destination.resolve() and destination.resolve() not in target.parents:
+                          raise ValueError(f"Unsafe path in ZIP: {info.filename}")
+                      if info.is_dir():
+                          target.mkdir(parents=True, exist_ok=True)
+                      else:
+                          target.parent.mkdir(parents=True, exist_ok=True)
+                          with zf.open(info) as src, target.open("wb") as dst:
+                              dst.write(src.read())
+
+              print(f"Extracted: {archive} -> {destination}")
+
+          if not zip_files:
+              print("No ZIP files found.")
+          PY
+
+      - name: Commit extracted files
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No extracted changes to commit."
+          else
+            git commit -m "Extract uploaded ZIP archives"
+            git push
+          fi
